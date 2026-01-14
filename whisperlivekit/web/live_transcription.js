@@ -26,6 +26,7 @@ let lastReceivedData = null;
 let lastSignature = null;
 let availableMicrophones = [];
 let selectedMicrophoneId = null;
+let selectedAudioSource = 'microphone';
 let serverUseAudioWorklet = null;
 let configReadyResolve;
 const configReady = new Promise((r) => (configReadyResolve = r));
@@ -45,6 +46,7 @@ const linesTranscriptDiv = document.getElementById("linesTranscript");
 const timerElement = document.querySelector(".timer");
 const themeRadios = document.querySelectorAll('input[name="theme"]');
 const microphoneSelect = document.getElementById("microphoneSelect");
+const audioSourceRadios = document.querySelectorAll('input[name="audioSource"]');
 
 const settingsToggle = document.getElementById("settingsToggle");
 const settingsDiv = document.querySelector(".settings");
@@ -163,6 +165,38 @@ function handleMicrophoneChange() {
 
   if (isRecording) {
     statusText.textContent = "Switching microphone... Please wait.";
+    stopRecording().then(() => {
+      setTimeout(() => {
+        toggleRecording();
+      }, 1000);
+    });
+  }
+}
+
+function handleAudioSourceChange() {
+  const newSource = document.querySelector('input[name="audioSource"]:checked')?.value || 'microphone';
+  selectedAudioSource = newSource;
+  localStorage.setItem('selectedAudioSource', newSource);
+
+  console.log(`Audio source changed to: ${newSource}`);
+  
+  // Disable/enable microphone selector based on audio source
+  if (microphoneSelect) {
+    microphoneSelect.disabled = (newSource === 'system');
+    const micLabel = document.getElementById('microphoneSelectLabel');
+    if (micLabel) {
+      micLabel.style.opacity = newSource === 'system' ? '0.5' : '1';
+    }
+  }
+
+  if (newSource === 'microphone') {
+    statusText.textContent = "Audio source: Microphone";
+  } else {
+    statusText.textContent = "Audio source: System Audio (you'll select screen/tab when recording starts)";
+  }
+
+  if (isRecording) {
+    statusText.textContent = "Switching audio source... Please wait.";
     stopRecording().then(() => {
       setTimeout(() => {
         toggleRecording();
@@ -545,10 +579,58 @@ async function startRecording() {
         statusText.textContent = "Using microphone audio.";
       }
     } else if (isWebContext) {
-      const audioConstraints = selectedMicrophoneId 
-        ? { audio: { deviceId: { exact: selectedMicrophoneId } } }
-        : { audio: true };
-      stream = await navigator.mediaDevices.getUserMedia(audioConstraints);
+      // Check if user selected system audio or microphone
+      if (selectedAudioSource === 'system') {
+        try {
+          // Use getDisplayMedia to capture system/tab audio
+          // Note: Most browsers require video:true, we'll extract only audio tracks
+          const displayStream = await navigator.mediaDevices.getDisplayMedia({
+            audio: {
+              echoCancellation: false,
+              noiseSuppression: false,
+              autoGainControl: false
+            },
+            video: true  // Required by most browsers, but we'll stop video tracks
+          });
+          
+          // Stop all video tracks since we only need audio
+          const videoTracks = displayStream.getVideoTracks();
+          videoTracks.forEach(track => track.stop());
+          
+          // Get only audio tracks
+          const audioTracks = displayStream.getAudioTracks();
+          
+          if (audioTracks.length === 0) {
+            throw new Error('No audio track available. Please ensure the tab/window you selected has audio and "Share audio" is checked.');
+          }
+          
+          // Create new stream with only audio tracks
+          stream = new MediaStream(audioTracks);
+          
+          statusText.textContent = "Capturing system audio...";
+          console.log('System audio capture started');
+        } catch (displayError) {
+          console.error('getDisplayMedia failed:', displayError);
+          
+          if (displayError.name === 'NotAllowedError') {
+            statusText.textContent = "System audio capture cancelled by user.";
+          } else if (displayError.name === 'NotSupportedError') {
+            statusText.textContent = "System audio not supported in this browser. Try Chrome/Edge.";
+          } else if (displayError.message && displayError.message.includes('audio')) {
+            statusText.textContent = "No audio available. Make sure to check 'Share audio' in the dialog.";
+          } else {
+            statusText.textContent = "Failed to capture system audio. " + displayError.message;
+          }
+          throw displayError;
+        }
+      } else {
+        // Use microphone
+        const audioConstraints = selectedMicrophoneId 
+          ? { audio: { deviceId: { exact: selectedMicrophoneId } } }
+          : { audio: true };
+        stream = await navigator.mediaDevices.getUserMedia(audioConstraints);
+        statusText.textContent = "Capturing microphone audio...";
+      }
     }
 
     audioContext = new (window.AudioContext || window.webkitAudioContext)();
@@ -763,6 +845,27 @@ recordButton.addEventListener("click", toggleRecording);
 if (microphoneSelect) {
   microphoneSelect.addEventListener("change", handleMicrophoneChange);
 }
+
+// Audio source selector initialization and event listeners
+if (audioSourceRadios.length) {
+  const savedAudioSource = localStorage.getItem('selectedAudioSource') || 'microphone';
+  selectedAudioSource = savedAudioSource;
+  
+  audioSourceRadios.forEach((radio) => {
+    radio.checked = radio.value === savedAudioSource;
+    radio.addEventListener('change', handleAudioSourceChange);
+  });
+  
+  // Initialize microphone selector state based on saved preference
+  if (microphoneSelect && savedAudioSource === 'system') {
+    microphoneSelect.disabled = true;
+    const micLabel = document.getElementById('microphoneSelectLabel');
+    if (micLabel) {
+      micLabel.style.opacity = '0.5';
+    }
+  }
+}
+
 document.addEventListener('DOMContentLoaded', async () => {
   try {
     await enumerateMicrophones();
@@ -770,6 +873,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     console.log("Could not enumerate microphones on load:", error);
   }
 });
+
 navigator.mediaDevices.addEventListener('devicechange', async () => {
   console.log('Device change detected, re-enumerating microphones');
   try {

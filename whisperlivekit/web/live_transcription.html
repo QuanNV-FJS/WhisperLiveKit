@@ -42,6 +42,21 @@
                     </select>
                 </div>
 
+                <div class="field">
+                    <label for="audioSourceSelector">Audio Source</label>
+                    <div class="segmented audio-source-selector" role="radiogroup" aria-label="Audio source selector">
+                        <input type="radio" id="source-microphone" name="audioSource" value="microphone" checked />
+                        <label for="source-microphone" title="Microphone">
+                            <span>🎤 Microphone</span>
+                        </label>
+
+                        <input type="radio" id="source-system" name="audioSource" value="system" />
+                        <label for="source-system" title="System Audio">
+                            <span>🖥️ System Audio</span>
+                        </label>
+                    </div>
+                </div>
+
                 <div class="theme-selector-container">
                     <div class="segmented" role="radiogroup" aria-label="Theme selector">
                         <input type="radio" id="theme-system" name="theme" value="system" />
